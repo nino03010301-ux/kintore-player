@@ -10,11 +10,13 @@
     {"part":"leg",   "name":"サイドランジ",                 "yt":"pXrjm2rqytw", "by":"MELOS",    "len":"2:02"},
     {"part":"leg",   "name":"フロントランジ",               "yt":"ZRfEIEeWh0I", "by":"MELOS",    "len":"2:00"},
     {"part":"leg",   "name":"カーフレイズ(ふくらはぎ)",     "yt":"936AZbyQqEg", "by":"MELOS",    "len":"2:41", "added":"2026-11-13"},
+    {"part":"leg",   "name":"痩せるスクワット(BPM)",       "yt":"NWV3VfBtnN8", "by":"鈴木達也", "len":"3:08", "added":"2026-12-01"},
     {"part":"chest", "name":"胸の腕立て伏せ(BPM)",         "yt":"JSqARqeD2NE", "by":"鈴木達也", "len":"6:29", "added":"2026-11-13"},
     {"part":"chest", "name":"二の腕トレ(BPM)",             "yt":"WwHxI0rhgE0", "by":"鈴木達也", "len":"4:14", "added":"2026-11-13"},
     {"part":"chest", "name":"膝つき腕立て伏せ",             "yt":"YwtqHZqFDTc", "by":"MELOS",    "len":"2:39"},
     {"part":"chest", "name":"時短の腕と胸トレ",             "yt":"TMINEwWfmo8", "by":"MELOS",    "len":"1:36", "added":"2026-11-13"},
     {"part":"chest", "name":"ショルダータッププランク",     "yt":"BEdL5Nkec5k", "by":"MELOS",    "len":"2:22"},
+    {"part":"chest", "name":"腕が引き締まる腕立て伏せ(BPM)", "yt":"88PqlZNwNHs", "by":"鈴木達也", "len":"約1分", "added":"2026-12-01"},
     {"part":"back",  "name":"後ろ姿を作る背中トレ(BPM)",   "yt":"wASoZxlw2q4", "by":"鈴木達也", "len":"3:31", "added":"2026-11-13"},
     {"part":"back",  "name":"背筋トレ(BPM)",               "yt":"iwDiuKV3u7k", "by":"鈴木達也", "len":"4:35", "added":"2026-11-13"},
     {"part":"back",  "name":"背筋4種目2分",                 "yt":"XH7_0UH9DfU", "by":"MELOS",    "len":"2:58", "added":"2026-11-13"},
@@ -32,6 +34,7 @@
     {"part":"abs",   "name":"プランク",                     "yt":"UgkU2S8VUX4", "by":"MELOS",    "len":"2:20"},
     {"part":"abs",   "name":"ロシアンツイスト",             "yt":"FVQ8KN2g-ig", "by":"MELOS",    "len":"3:07"},
     {"part":"abs",   "name":"バイシクルクランチ",           "yt":"kXsKYJcXxpA", "by":"MELOS",    "len":"1:45"},
-    {"part":"abs",   "name":"リバースクランチ",             "yt":"EhX4ZtBBh34", "by":"MELOS",    "len":"3:41"}
+    {"part":"abs",   "name":"リバースクランチ",             "yt":"EhX4ZtBBh34", "by":"MELOS",    "len":"3:41"},
+    {"part":"abs",   "name":"2分半で追い込む腹筋(BPM)",   "yt":"yRjdRL1Cg1g", "by":"鈴木達也", "len":"約2分半", "added":"2026-12-01"}
   ]
 }
