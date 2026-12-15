@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ぬけ道ナビ</title>
+<meta name="claude:search" content="ライブやイベントの帰り道に、みんなが歩く混雑した道を避けて、別の道や隣の駅まで徒歩で案内する地図アプリ。地図の上に道の線と今いる場所が出て、通れない道はボタンで外して引き直せる。抜け道ナビ、徒歩ナビ、混雑回避ルート。">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ぬけ道ナビ">
+<meta name="theme-color" content="#13242e">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@600;800&display=swap">
+<style>
+:root{color-scheme:light;--sea:#bfe3ee;--land:#fbfbf2;--brown:#a8551b;--ink:#13242e;--route:#d6127e;--night:#0d1c24;--line:#d9d6c8;--ok:#1d7a45;--bad:#c4271c;
+--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--land);color:var(--ink);font:16px/1.5 "Overpass","Hiragino Sans","Hiragino Kaku Gothic ProN",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:10px 14px;background:#fff;box-shadow:0 0 0 1px var(--line)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--route);outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+input{font-size:16px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;background:#fff}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0;background:var(--sea)}
+.leaflet-container{font:inherit}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(var(--safe-t) + 8px) 10px 8px;display:flex;gap:8px;align-items:center;z-index:500;pointer-events:none}
+#top>*{pointer-events:auto}
+#brand{font-weight:800;background:var(--ink);color:#fff;border-radius:12px;padding:9px 12px;font-size:15px;white-space:nowrap}
+#mode{flex:none;font-weight:600}
+#mode.night{background:var(--night);color:#fff;box-shadow:none}
+#saveDot{font-size:13px;padding:6px 10px;border-radius:999px;background:#fff;box-shadow:0 0 0 1px var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:42vw}
+#saveDot.ok{color:var(--ok)}#saveDot.bad{color:#fff;background:var(--bad);box-shadow:none}#saveDot.saving{color:var(--brown)}
+#gear{margin-left:auto;flex:none;white-space:nowrap;padding:10px 12px}
+#saveDot{flex:0 1 auto}
+@media(max-width:430px){#brand{display:none}}
+#locate{position:fixed;right:10px;z-index:500;bottom:calc(var(--panel-h,240px) + 12px);width:48px;height:48px;border-radius:50%;padding:0;font-weight:800}
+</style>
+<div id="map" role="application" aria-label="地図"></div>
+<div id="top">
+  <span id="brand">ぬけ道ナビ</span>
+  <button id="mode" type="button" aria-label="道の選び方を切り替え">抜け道重視</button>
+  <span id="saveDot" role="status">保存先：未設定</span>
+  <button id="gear" type="button">設定</button>
+</div>
+<button id="locate" type="button" aria-label="今いる場所に戻る">◎</button>
+
+<style>
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:600;background:var(--land);border-top:3px solid var(--ink);border-radius:18px 18px 0 0;
+padding:12px 14px calc(14px + var(--safe-b));max-height:62vh;overflow-y:auto;box-shadow:0 -6px 24px rgba(19,36,46,.18)}
+#panel h2{font-size:14px;margin:0 0 6px;color:var(--brown)}
+#msg{font-size:14px;margin:0 0 8px}
+#msg.bad{color:var(--bad);font-weight:600}
+.cands{display:grid;gap:6px;margin-bottom:10px}
+.cand{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;text-align:left;gap:0 10px;padding:8px 14px;background:#fff}
+.cand[aria-pressed=true]{box-shadow:0 0 0 3px var(--route)}
+.cand b{font-size:17px}
+.cand .min{font:800 26px/1 "Overpass",sans-serif;color:var(--route);grid-row:span 2}
+.cand .min small{font-size:14px;margin-left:2px}
+.cand .tag{font-size:13px;color:#4c5a61}
+.cand .tag.warn{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>button{flex:1 1 140px}
+.main{background:var(--route);color:#fff;box-shadow:none;font-weight:800;font-size:18px;padding:16px;min-height:56px}
+.danger{background:var(--bad);color:#fff;box-shadow:none;font-weight:800;font-size:20px;min-height:64px}
+#nav .big{font:800 30px/1.15 "Overpass","Hiragino Sans",sans-serif;margin:2px 0 4px}
+#nav .sub{font-size:14px;color:#4c5a61;margin-bottom:10px}
+.legend{font-size:13px;color:#4c5a61;margin-top:10px;display:flex;gap:14px;flex-wrap:wrap}
+.legend i{display:inline-block;width:22px;height:0;border-top:5px solid var(--route);vertical-align:middle;margin-right:5px}
+.legend i.c{border-top:4px dashed #7d858a}.legend i.x{border-top:4px dotted var(--bad)}
+.note{font-size:13px;color:#4c5a61}
+</style>
+<section id="panel" aria-live="polite">
+  <p id="msg">今いる場所を確かめています…</p>
+  <div id="plan" hidden>
+    <h2>行き先の駅（混みにくい順）</h2>
+    <div class="cands" id="cands"></div>
+    <div class="row">
+      <button class="main" id="start" type="button">この道で案内スタート</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="saveMap" type="button">ここの地図を保存</button>
+    </div>
+    <div class="legend"><span><i></i>おすすめの道</span><span><i class="c"></i>みんなの道（混む）</span><span><i class="x"></i>通れない道</span></div>
+  </div>
+  <div id="nav" hidden>
+    <div class="big" id="navBig"></div>
+    <div class="sub" id="navSub"></div>
+    <div class="row">
+      <button class="danger" id="block" type="button">通れない</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="stop" type="button">案内をやめる</button>
+    </div>
+  </div>
+  <div id="retryRow" class="row" hidden style="margin-top:8px"><button id="retry" type="button">もう一度ためす</button></div>
+</section>
+
+<style>
+.sheet{position:fixed;inset:0;z-index:900;background:rgba(13,28,36,.55);display:flex;align-items:flex-end;justify-content:center}
+.sheet[hidden]{display:none}
+.sheet>div{background:var(--land);width:100%;max-width:640px;max-height:88vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(18px + var(--safe-b))}
+.sheet h3{margin:0 0 6px;font-size:20px}
+.sheet h4{margin:18px 0 6px;font-size:15px;color:var(--brown)}
+.sheet label{display:block;font-size:14px;margin:8px 0 4px}
+.list{display:grid;gap:6px}
+.item{display:flex;gap:8px;align-items:center;background:#fff;border-radius:12px;padding:8px 10px;box-shadow:0 0 0 1px var(--line)}
+.item span{flex:1;font-size:14px}
+.item button{min-height:40px;padding:6px 10px;font-size:14px}
+.unsaved{color:var(--bad);font-weight:600}
+.switch{display:flex;align-items:center;gap:10px;font-size:15px}
+.switch input{width:26px;height:26px}
+#setMsg,#searchMsg{font-size:14px;margin:6px 0 0}
+.results button{display:block;width:100%;text-align:left;margin-top:6px;font-size:14px}
+</style>
+<div class="sheet" id="settings" hidden role="dialog" aria-modal="true" aria-labelledby="setTitle"><div>
+  <div class="row" style="align-items:center"><h3 id="setTitle" style="flex:1">設定</h3><button id="closeSet" type="button" style="flex:none">閉じる</button></div>
+
+  <h4>「通れない道」の保存先（スプレッドシート）</h4>
+  <p class="note">保存先を入れると、「通れない」にした道を次に同じ場所へ行ったときも避けます。入れていないときは、その日だけ避けます。</p>
+  <label for="setUrl">ウェブアプリのURL</label>
+  <input id="setUrl" type="url" placeholder="https://script.google.com/macros/s/……/exec" autocomplete="off">
+  <label for="setKey">合言葉</label>
+  <input id="setKey" type="text" autocomplete="off">
+  <div class="row" style="margin-top:8px"><button id="setSave" type="button">つないで確かめる</button></div>
+  <p id="setMsg" role="status"></p>
+
+  <h4>お試しモード（家で下見する）</h4>
+  <label class="switch"><input type="checkbox" id="simOn"> 地図をタップした場所を「今いる場所」にする</label>
+  <label for="search">場所の名前で探す</label>
+  <div class="row"><input id="search" type="search" placeholder="例：みずほPayPayドーム福岡" style="flex:3 1 200px"><button id="searchBtn" type="button" style="flex:1 1 80px">探す</button></div>
+  <p id="searchMsg" role="status"></p>
+  <div class="results" id="results"></div>
+
+  <h4>保存した地図</h4>
+  <div class="list" id="mapList"></div>
+
+  <h4>通れない道</h4>
+  <div class="list" id="blockList"></div>
+</div></div>
+
+<div class="sheet" id="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="dlgTitle"><div>
+  <h3 id="dlgTitle"></h3>
+  <p id="dlgText" class="note"></p>
+  <input id="dlgInput" type="text" hidden>
+  <div class="row" style="margin-top:12px"><button id="dlgNo" type="button">やめる</button><button id="dlgYes" class="main" type="button">OK</button></div>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="core.js?v=1"></script>
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const RADIUS = 2500;               // 地図を取る広さ（半径m）
+const OFF_ROUTE_M = 40;            // これ以上離れたら道を外れたとみなす
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const LS_URL = 'nk_save_url', LS_KEY = 'nk_save_key';
+
+/* ===== 状態 ===== */
+let G = null, meta = null;          // 計算用の網目、今の地図の情報
+let pos = null, gpsOk = false;      // 今いる場所
+let sim = false;
+let nightAuto = true, nightManual = false;
+let P = null, chosen = 0;           // 計算結果、選んだ駅
+let nav = null;                     // 案内中の情報
+let offCount = 0, lastPlanPos = null, wake = null;
+let server = { rev: 0, data: { blocked: [] } };
+let pending = [];                   // まだ保存できていない「通れない」
+let saveUrl = '', KEY = '';
+let lastOp = null;
+
+/* ===== ちいさな道具 ===== */
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function errText(e) { if (!e) return '不明なエラー'; const c = e.code || e.name || ''; return (c && c !== 'Error' ? c + ' / ' : '') + (e.message || String(e)); }
+function setMsg(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; }
+function showRetry(fn) { $('retryRow').hidden = !fn; $('retry').onclick = fn || null; }
+function fmtLen(m) { return m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm'; }
+function night() { return nightAuto ? NK.isNight() : nightManual; }
+
+/* ===== 画面内の確認ダイアログ ===== */
+function ask(title, text, opt = {}) {
+  return new Promise(res => {
+    $('dlgTitle').textContent = title; $('dlgText').textContent = text;
+    $('dlgInput').hidden = !('input' in opt); $('dlgInput').value = opt.input || '';
+    $('dlgYes').textContent = opt.yes || 'OK';
+    $('dialog').hidden = false;
+    const done = v => { $('dialog').hidden = true; $('dlgYes').onclick = $('dlgNo').onclick = null; res(v); };
+    $('dlgYes').onclick = () => done('input' in opt ? $('dlgInput').value.trim() : true);
+    $('dlgNo').onclick = () => done(null);
+    if ('input' in opt) setTimeout(() => $('dlgInput').focus(), 50);
+  });
+}
+
+/* ===== 地図 ===== */
+const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([35.304, 136.803], 15);
+const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, zIndex: 2, attribution: '© OpenStreetMap'
+}).addTo(map);
+
+// 電波がなくて地図の絵が出ないとき用：保存した道を自分で描く
+const Roads = L.GridLayer.extend({
+  createTile(c) {
+    const t = document.createElement('canvas'); t.width = t.height = 256;
+    if (!G || c.z < 14) return t;
+    const ctx = t.getContext('2d'), nw = map.unproject([c.x * 256, c.y * 256], c.z), se = map.unproject([(c.x + 1) * 256, (c.y + 1) * 256], c.z);
+    const cell = G.cell, y0 = Math.floor(se.lat / cell) - 1, y1 = Math.floor(nw.lat / cell) + 1, x0 = Math.floor(nw.lng / cell) - 1, x1 = Math.floor(se.lng / cell) + 1;
+    const px = (la, lo) => { const p = map.project([la, lo], c.z); return [p.x - c.x * 256, p.y - c.y * 256]; };
+    ctx.lineCap = 'round';
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const arr = G.egrid.get(y + ',' + x); if (!arr) continue;
+      for (const e of arr) {
+        const a = px(G.lat[G.ea[e]], G.lon[G.ea[e]]), b = px(G.lat[G.eb[e]], G.lon[G.eb[e]]);
+        ctx.strokeStyle = G.eday[e] > 1.1 ? '#e9c08f' : '#ffffff'; ctx.lineWidth = G.eday[e] > 1.1 ? 6 : 3.5;
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+    }
+    return t;
+  }
+});
+let roads = new Roads({ zIndex: 1, minZoom: 14 }).addTo(map);
+
+const lyr = {
+  crowd: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map), blocked: L.layerGroup().addTo(map),
+  marks: L.layerGroup().addTo(map), me: L.layerGroup().addTo(map)
+};
+const ll = n => [G.lat[n], G.lon[n]];
+
+function drawMe() {
+  lyr.me.clearLayers();
+  if (!pos) return;
+  if (pos.acc && pos.acc > 15) L.circle([pos.lat, pos.lon], { radius: pos.acc, color: '#2a7de1', weight: 1, fillOpacity: .08, interactive: false }).addTo(lyr.me);
+  L.circleMarker([pos.lat, pos.lon], { radius: 9, color: '#fff', weight: 3, fillColor: '#2a7de1', fillOpacity: 1, interactive: false }).addTo(lyr.me);
+}
+function drawBlocked() {
+  lyr.blocked.clearLayers();
+  if (!G) return;
+  for (const k of blockedKeys()) {
+    const e = G.keyToEdge.get(k); if (e === undefined) continue;
+    L.polyline([ll(G.ea[e]), ll(G.eb[e])], { color: '#c4271c', weight: 6, dashArray: '2 8', interactive: false }).addTo(lyr.blocked);
+  }
+}
+function drawPlan() {
+  lyr.crowd.clearLayers(); lyr.route.clearLayers(); lyr.marks.clearLayers();
+  if (!P) return;
+  if (P.crowd) L.polyline(P.crowd.nodes.map(ll), { color: '#7d858a', weight: 5, opacity: .8, dashArray: '8 9', interactive: false }).addTo(lyr.crowd);
+  if (meta) L.circleMarker([meta.lat, meta.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#a8551b', fillOpacity: 1 }).bindTooltip('会場', { permanent: false }).addTo(lyr.marks);
+  const c = cur();
+  P.candidates.forEach((x, i) => {
+    const s = G.stations[x.st];
+    L.circleMarker([s.lat, s.lon], { radius: 8, color: '#13242e', weight: 2, fillColor: i === chosen ? '#d6127e' : '#fff', fillOpacity: 1 })
+      .bindTooltip(s.name + '駅', { permanent: true, direction: 'top', offset: [0, -8] }).addTo(lyr.marks);
+  });
+  if (c) {
+    const pts = c.path.nodes.map(ll);
+    L.polyline(pts, { color: '#fff', weight: 11, opacity: .9, interactive: false }).addTo(lyr.route);
+    L.polyline(pts, { color: '#d6127e', weight: 7, interactive: false }).addTo(lyr.route);
+  }
+}
+const cur = () => (nav ? nav.cand : (P && P.candidates[chosen])) || null;
+
+function fitPlan() {
+  const c = cur(); if (!c) return;
+  const b = L.latLngBounds(c.path.nodes.map(ll)); if (pos) b.extend([pos.lat, pos.lon]);
+  map.fitBounds(b, { paddingTopLeft: [30, 70], paddingBottomRight: [30, panelH() + 20], maxZoom: 17 });
+}
+function panelH() { return $('panel').getBoundingClientRect().height; }
+new ResizeObserver(() => document.documentElement.style.setProperty('--panel-h', panelH() + 'px')).observe($('panel'));
+
+/* ===== スマホに保存する地図（消えても取り直せばよいもの） ===== */
+function idb() {
+  return new Promise((res, rej) => {
+    let r; try { r = indexedDB.open('nukemichi', 1); } catch (e) { rej(e); return; }
+    r.onupgradeneeded = () => r.result.createObjectStore('maps', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function idbDo(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('maps', mode), st = tx.objectStore('maps'), out = fn(st);
+    tx.oncomplete = () => res(out && out.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+  });
+}
+const mapsAll = () => idbDo('readonly', st => st.getAll()).catch(() => []);
+const mapPut = m => idbDo('readwrite', st => st.put(m));
+const mapDel = id => idbDo('readwrite', st => st.delete(id));
+const mapGet = id => idbDo('readonly', st => st.get(id));
+
+/* ===== 地図データを取ってくる ===== */
+async function fetchArea(lat, lon) {
+  const q = NK.overpassQuery(lat, lon, RADIUS);
+  let lastErr = null;
+  for (const url of OVERPASS) {
+    const ctrl = new AbortController(), tm = setTimeout(() => ctrl.abort(), 110000);
+    try {
+      setMsg('このあたりの道の地図を取っています…');
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctrl.signal });
+      if (!r.ok) throw new Error('地図サーバーが混んでいます（' + r.status + '）');
+      const reader = r.body && r.body.getReader ? r.body.getReader() : null;
+      let text;
+      if (reader) {
+        const chunks = []; let got = 0;
+        for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; setMsg('道の地図を受け取り中… ' + (got / 1048576).toFixed(1) + 'MB'); }
+        const all = new Uint8Array(got); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+        text = new TextDecoder().decode(all);
+      } else text = await r.text();
+      clearTimeout(tm);
+      const c = NK.compact(JSON.parse(text));
+      if (!c.ways.length) throw new Error('この場所の道が見つかりませんでした');
+      return c;
+    } catch (e) { clearTimeout(tm); lastErr = e.name === 'AbortError' ? new Error('時間切れ（電波が弱いかもしれません）') : e; }
+  }
+  throw lastErr;
+}
+
+async function loadArea(m) {
+  setMsg('道を計算できる形にしています…');
+  await new Promise(r => setTimeout(r, 30));
+  G = NK.buildGraph(m.data);
+  meta = { id: m.id, name: m.name, lat: m.lat, lon: m.lon, pinned: !!m.pinned };
+  map.removeLayer(roads); roads = new Roads({ zIndex: 1, minZoom: 14 }).addTo(map);
+  drawBlocked();
+  if (!G.stations.length) { setMsg('この近くに駅が見つかりませんでした。', true); return; }
+  replan(true);
+}
+
+async function prepareAt(lat, lon) {
+  showRetry(null);
+  const list = await mapsAll();
+  let best = null;
+  for (const m of list) { const d = NK.dist(lat, lon, m.lat, m.lon); if (d < RADIUS - 400 && (!best || d < best.d)) best = { m, d }; }
+  if (best) { await loadArea(best.m); return; }
+  try {
+    const data = await fetchArea(lat, lon);
+    const m = { id: 'tmp-' + Date.now(), name: '', lat, lon, pinned: false, savedAt: Date.now(), data };
+    try { // 最近取った地図は3つまで残す（保存ボタンを押したものは消さない）
+      await mapPut(m);
+      const tmp = (await mapsAll()).filter(x => !x.pinned).sort((a, b) => b.savedAt - a.savedAt);
+      for (const x of tmp.slice(3)) await mapDel(x.id);
+    } catch (e) {}
+    await loadArea(m);
+  } catch (e) {
+    setMsg('地図を取れませんでした：' + errText(e), true);
+    showRetry(() => prepareAt(lat, lon));
+  }
+}
+
+/* ===== 道の計算 ===== */
+function blockedKeys() {
+  const s = new Set();
+  for (const b of (server.data.blocked || [])) for (const k of b.keys) s.add(k);
+  for (const b of pending) for (const k of b.keys) s.add(k);
+  return s;
+}
+function replan(fit) {
+  if (!G || !pos) return;
+  const venue = meta ? { lat: meta.lat, lon: meta.lon } : pos;
+  const keepSt = P && P.candidates[chosen] ? P.candidates[chosen].st : -1;
+  const r = NK.plan(G, venue, pos, { night: night(), blocked: blockedKeys() });
+  lastPlanPos = { ...pos };
+  if (r.error === 'far') { P = null; drawPlan(); setMsg('今いる場所が、取った地図の外か、道から離れています。', true); $('plan').hidden = true; offerRefetch(); return; }
+  if (r.error || !r.candidates.length) { P = null; drawPlan(); setMsg('歩いて行ける駅が見つかりませんでした。', true); $('plan').hidden = true; return; }
+  P = r;
+  const i = r.candidates.findIndex(c => c.st === keepSt);
+  chosen = i >= 0 ? i : 0;
+  renderPlan(); drawPlan(); if (fit) fitPlan();
+}
+function offerRefetch() {
+  showRetry(() => { const p = pos; prepareAt(p.lat, p.lon); });
+  $('retry').textContent = 'ここの地図を取り直す';
+}
+function renderPlan() {
+  $('nav').hidden = true; $('plan').hidden = false; showRetry(null); $('retry').textContent = 'もう一度ためす';
+  const n = night();
+  setMsg((n ? '夜なので明るい道を優先しています。' : 'みんなが歩く道を避けています。') + (P.crowdStation ? '会場の最寄りは ' + P.crowdStation + '駅（混みます）。' : ''));
+  $('cands').innerHTML = P.candidates.map((c, i) => `
+    <button type="button" class="cand" data-i="${i}" aria-pressed="${i === chosen}">
+      <b>${esc(c.name)}駅</b><span class="min">${c.minutes}<small>分</small></span>
+      <span class="tag ${c.crowded ? 'warn' : ''}">${c.crowded ? '会場の最寄り・改札が混む' : (c.overlap < .15 ? '混みにくい' : 'みんなの道と少し重なる')}／${fmtLen(c.len)}</span>
+    </button>`).join('');
+  $('saveMap').disabled = !meta || meta.pinned;
+  $('saveMap').textContent = meta && meta.pinned ? '保存済み：' + (meta.name || 'この地図') : 'ここの地図を保存（電波が悪くても使える）';
+}
+$('cands').addEventListener('click', e => {
+  const b = e.target.closest('.cand'); if (!b) return;
+  chosen = +b.dataset.i; renderPlan(); drawPlan(); fitPlan();
+});
+
+/* ===== 案内 ===== */
+$('start').onclick = async () => {
+  const c = P && P.candidates[chosen]; if (!c) return;
+  nav = { st: c.st, cand: c };
+  offCount = 0;
+  $('plan').hidden = true; $('nav').hidden = false;
+  try { if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  updateNav(); drawPlan();
+  if (pos) map.setView([pos.lat, pos.lon], 17);
+};
+$('stop').onclick = () => endNav('案内をやめました。');
+function endNav(text) {
+  nav = null; try { wake && wake.release(); } catch (e) {} wake = null;
+  replan(true); if (text) setMsg(text);
+}
+function reroute(why) {
+  const venue = meta ? { lat: meta.lat, lon: meta.lon } : pos;
+  const r = NK.routeTo(G, venue, pos, nav.st, { night: night(), blocked: blockedKeys() });
+  if (r.error || !r.chosen) {
+    // その駅へ行けなくなったら、いちばん良い別の駅へ
+    if (!r.error && r.candidates.length) { nav = { st: r.candidates[0].st, cand: r.candidates[0] }; P = r; chosen = 0; setMsg(why + '。行き先を ' + nav.cand.name + '駅 に変えました。'); }
+    else { setMsg('道が見つかりません。「通れない」を解除するか、地図を取り直してください。', true); return; }
+  } else { nav.cand = r.chosen; P = r; setMsg(why + '。道を引き直しました。'); }
+  drawPlan(); updateNav();
+}
+function updateNav() {
+  if (!nav || !pos) return;
+  const loc = NK.locateOnPath(G, nav.cand.path, pos.lat, pos.lon);
+  nav.loc = loc;
+  if (loc.rest + Math.min(loc.off, 30) < 35) { endNav('到着しました。おつかれさまでした！'); return; }
+  $('navBig').textContent = nav.cand.name + '駅まで あと' + Math.max(1, Math.round(loc.rest / NK.WALK)) + '分';
+  const nm = nextName(loc);
+  $('navSub').textContent = fmtLen(loc.rest) + (nm ? '　いま：' + nm : '') + (night() ? '　（明るい道優先）' : '');
+}
+function nextName(loc) {
+  const p = nav.cand.path;
+  for (let i = loc.idx; i < Math.min(p.edges.length, loc.idx + 6); i++) if (G.ename[p.edges[i]]) return G.ename[p.edges[i]];
+  return '';
+}
+$('block').onclick = async () => {
+  if (!nav || !nav.loc) return;
+  const keys = NK.chainForward(G, nav.cand.path, nav.loc.idx);
+  const n0 = nav.cand.path.nodes[nav.loc.idx];
+  const saving = addBlock(keys, G.lat[n0], G.lon[n0]); // 先に今日の分を避けてから保存
+  reroute('通れない道を外しました');
+  await saving;
+};
+
+/* ===== 今いる場所 ===== */
+function onPos(p) {
+  if (sim) return;
+  gpsOk = true;
+  pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+  afterPos();
+}
+let preparing = false;
+async function afterPos() {
+  drawMe();
+  if (!G && !preparing) { preparing = true; map.setView([pos.lat, pos.lon], 16); await prepareAt(pos.lat, pos.lon); preparing = false; return; }
+  if (!G) return;
+  if (nav) {
+    const loc = NK.locateOnPath(G, nav.cand.path, pos.lat, pos.lon);
+    if (loc.off > OFF_ROUTE_M + Math.min(pos.acc || 0, 40)) { if (++offCount >= 2) { offCount = 0; reroute('道を外れました'); return; } }
+    else offCount = 0;
+    updateNav();
+  } else if (!lastPlanPos || NK.dist(pos.lat, pos.lon, lastPlanPos.lat, lastPlanPos.lon) > 60) replan(false);
+}
+function onPosErr(e) {
+  if (sim) return;
+  const t = e.code === 1 ? '位置情報が使えません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」→「Safari Webサイト」を「使用中のみ」にしてください。'
+    : '今いる場所がわかりません（' + (e.message || e.code) + '）。空が見える所で少し待ってください。';
+  if (!pos) setMsg(t, true);
+}
+function startGps() {
+  if (!navigator.geolocation) { setMsg('この端末では位置情報が使えません。設定の「お試しモード」で使えます。', true); return; }
+  navigator.geolocation.watchPosition(onPos, onPosErr, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+}
+$('locate').onclick = () => { if (pos) map.setView([pos.lat, pos.lon], 17); };
+
+/* お試しモード：タップした場所が今いる場所 / 道をタップで通れないに */
+map.on('click', async e => {
+  if (sim) {
+    pos = { lat: e.latlng.lat, lon: e.latlng.lng, acc: 0 };
+    if (G && meta && NK.dist(pos.lat, pos.lon, meta.lat, meta.lon) > RADIUS - 200) { G = null; P = null; drawPlan(); }
+    afterPos(); return;
+  }
+  if (!G) return;
+  const ed = NK.nearestEdge(G, e.latlng.lat, e.latlng.lng, 25);
+  if (ed < 0) return;
+  const nm = G.ename[ed];
+  const ok = await ask('この道を「通れない」にしますか？', (nm ? nm + '　' : '') + '次の交差点までを避けて道を引き直します。', { yes: '通れないにする' });
+  if (!ok) return;
+  const saving = addBlock(NK.chainBoth(G, ed), e.latlng.lat, e.latlng.lng);
+  if (nav) reroute('通れない道を外しました'); else replan(false);
+  await saving;
+});
+
+/* ===== 道の選び方（夜は自動で安全重視） ===== */
+function renderMode() {
+  const n = night();
+  $('mode').textContent = n ? '安全重視' + (nightAuto ? '（夜）' : '') : '抜け道重視';
+  $('mode').className = n ? 'night' : '';
+}
+$('mode').onclick = () => {
+  const n = night(); nightAuto = false; nightManual = !n; renderMode();
+  if (nav) reroute(nightManual ? '安全重視にしました' : '抜け道重視にしました'); else replan(false);
+};
+setInterval(() => { if (nightAuto) renderMode(); }, 60000);
+
+/* ===== 地図を名前をつけて保存 ===== */
+$('saveMap').onclick = async () => {
+  if (!meta) return;
+  const near = P && P.crowdStation ? P.crowdStation + '駅まわり' : '';
+  const name = await ask('この地図を保存', '会場の名前をつけてください。電波が悪くても、この地図で道を出せます。', { input: near, yes: '保存する' });
+  if (name === null) return;
+  try {
+    const m = await mapGet(meta.id);
+    if (!m) throw new Error('地図が見つかりません。取り直してください');
+    m.pinned = true; m.name = name || near || '名前なし'; m.savedAt = Date.now();
+    await mapPut(m);
+    const back = await mapGet(meta.id);
+    if (!back || !back.pinned) throw new Error('保存を確かめられませんでした');
+    meta.pinned = true; meta.name = m.name; renderPlan();
+    setMsg('「' + m.name + '」の地図を保存しました ✓');
+  } catch (e) { setMsg('地図を保存できませんでした：' + errText(e), true); }
+};
+
+/* ===== 「通れない道」の保存（スプレッドシート） ===== */
+function setSave(kind, text) { const d = $('saveDot'); d.className = kind; d.textContent = text; }
+async function apiGet(url, key) {
+  const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('通信エラー（' + r.status + '）');
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || '読み込みに失敗しました');
+  return j;
+}
+async function apiPost(payload) {
+  const r = await fetch(saveUrl, { method: 'POST', body: JSON.stringify(payload) }); // text/plain で送る
+  if (!r.ok) throw new Error('通信エラー（' + r.status + '）');
+  const j = await r.json(); if (!j.ok) throw new Error(j.error || '保存に失敗しました');
+  return j;
+}
+function applyOp(data, op) {
+  const d = { blocked: (data.blocked || []).slice() };
+  if (op.type === 'add') { if (!d.blocked.some(b => b.id === op.entry.id)) d.blocked.push(op.entry); }
+  else d.blocked = d.blocked.filter(b => b.id !== op.id);
+  return d;
+}
+async function runOp(op) {
+  if (!saveUrl) throw new Error('保存先が未設定です');
+  setSave('saving', '保存中…');
+  let base = server, tries = 0, res;
+  for (;;) {
+    res = await apiPost({ key: KEY, baseRev: base.rev, data: applyOp(base.data, op) });
+    if (!res.conflict) break;
+    if (++tries > 2) throw new Error('ほかの画面と同時に保存されました。もう一度お試しください');
+    base = { rev: res.rev, data: res.data || { blocked: [] } };
+  }
+  // 書いたあと必ず読み戻して確かめる
+  const back = await apiGet(saveUrl, KEY);
+  const list = (back.data && back.data.blocked) || [];
+  const okNow = op.type === 'add' ? list.some(b => b.id === op.entry.id) : !list.some(b => b.id === op.id);
+  if (!okNow) throw new Error('保存した内容を読み戻せませんでした');
+  server = { rev: back.rev, data: { blocked: list } };
+  setSave('ok', '保存しました ✓');
+}
+async function addBlock(keys, lat, lon) {
+  const entry = { id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), keys, lat: +lat.toFixed(6), lon: +lon.toFixed(6), place: meta && meta.name || '', at: new Date().toISOString() };
+  pending.push(entry); drawBlocked(); renderLists();   // 保存の結果を待たずに、今日はすぐ避ける
+  if (!saveUrl) { setSave('', '今日だけ避けます（保存先が未設定）'); return; }
+  lastOp = { type: 'add', entry };
+  try { await runOp(lastOp); pending = pending.filter(b => b.id !== entry.id); lastOp = null; }
+  catch (e) { setSave('bad', '保存に失敗：' + errText(e) + '（今日は避けます）'); $('saveDot').onclick = retrySave; }
+  drawBlocked(); renderLists();
+}
+async function retrySave() {
+  $('saveDot').onclick = null;
+  const list = pending.slice();
+  for (const entry of list) {
+    try { await runOp({ type: 'add', entry }); pending = pending.filter(b => b.id !== entry.id); }
+    catch (e) { setSave('bad', '保存に失敗：' + errText(e) + '（タップで再送）'); $('saveDot').onclick = retrySave; break; }
+  }
+  renderLists(); drawBlocked();
+}
+async function removeBlock(id) {
+  if (pending.some(b => b.id === id)) { pending = pending.filter(b => b.id !== id); afterBlockChange(); if (!pending.length && saveUrl) setSave('ok', '保存しました ✓'); return; }
+  try { await runOp({ type: 'remove', id }); afterBlockChange(); }
+  catch (e) { setSave('bad', '解除を保存できませんでした：' + errText(e)); renderLists(); } // 失敗したら一覧はそのまま（元のまま）
+}
+function afterBlockChange() { drawBlocked(); renderLists(); if (nav) reroute('通れない道を見直しました'); else replan(false); }
+
+async function connectSave(url, key, quiet) {
+  const j = await apiGet(url, key);
+  server = { rev: j.rev, data: { blocked: (j.data && j.data.blocked) || [] } };
+  saveUrl = url; KEY = key;
+  setSave('ok', '保存先：つながりました');
+  drawBlocked(); renderLists();
+  if (G) replan(false);
+  if (pending.length) retrySave();
+}
+
+/* ===== 設定画面 ===== */
+$('gear').onclick = () => { $('setUrl').value = saveUrl || lsGet(LS_URL); $('setKey').value = KEY || lsGet(LS_KEY); renderLists(); $('settings').hidden = false; };
+$('closeSet').onclick = () => { $('settings').hidden = true; };
+$('setSave').onclick = async () => {
+  const u = $('setUrl').value.trim(), k = $('setKey').value.trim();
+  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(u)) { $('setMsg').textContent = '「https://script.google.com/」で始まり「/exec」で終わるURLを貼ってください。'; return; }
+  if (!k) { $('setMsg').textContent = '合言葉を入れてください。'; return; }
+  $('setMsg').textContent = 'つながるか確かめています…';
+  try { await connectSave(u, k); lsSet(LS_URL, u); lsSet(LS_KEY, k); $('setMsg').textContent = 'つながりました ✓（通れない道 ' + server.data.blocked.length + '件）'; }
+  catch (e) { $('setMsg').textContent = 'つながりませんでした：' + errText(e) + '（デプロイで「アクセスできるユーザー：全員」になっているか確認してください）'; }
+};
+$('simOn').onchange = () => {
+  sim = $('simOn').checked;
+  $('searchMsg').textContent = sim ? '地図をタップすると、そこが今いる場所になります。' : 'お試しモードを終えました。GPSに戻します。';
+  if (!sim) pos = null;
+};
+$('searchBtn').onclick = async () => {
+  const q = $('search').value.trim(); if (!q) return;
+  $('searchMsg').textContent = '探しています…'; $('results').innerHTML = '';
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=jp&accept-language=ja&q=' + encodeURIComponent(q));
+    if (!r.ok) throw new Error('通信エラー（' + r.status + '）');
+    const j = await r.json();
+    if (!j.length) { $('searchMsg').textContent = '見つかりませんでした。別の書き方で試してください。'; return; }
+    $('searchMsg').textContent = '会場を選んでください。';
+    $('results').innerHTML = j.map((x, i) => `<button type="button" data-i="${i}">${esc(x.display_name)}</button>`).join('');
+    $('results').onclick = async ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      const x = j[+b.dataset.i];
+      $('simOn').checked = true; sim = true; $('settings').hidden = true;
+      pos = { lat: +x.lat, lon: +x.lon, acc: 0 }; G = null; P = null; nav = null; drawPlan();
+      map.setView([pos.lat, pos.lon], 16); afterPos();
+    };
+  } catch (e) { $('searchMsg').textContent = '探せませんでした：' + errText(e); }
+};
+async function renderLists() {
+  const maps = (await mapsAll()).filter(m => m.pinned).sort((a, b) => b.savedAt - a.savedAt);
+  $('mapList').innerHTML = maps.length ? maps.map(m => `<div class="item"><span>${esc(m.name)}<br><small>${new Date(m.savedAt).toLocaleDateString('ja-JP')}</small></span><button type="button" data-del="${esc(m.id)}">削除</button></div>`).join('')
+    : '<p class="note">まだありません。会場に着いたら「ここの地図を保存」を押してください。</p>';
+  const all = (server.data.blocked || []).map(b => ({ ...b, un: false })).concat(pending.map(b => ({ ...b, un: true })));
+  all.sort((a, b) => (b.at > a.at ? 1 : -1));
+  $('blockList').innerHTML = all.length ? all.map(b => `<div class="item"><span>${esc(b.place || '場所名なし')}　${new Date(b.at).toLocaleDateString('ja-JP')}${b.un ? '　<span class="unsaved">未保存</span>' : ''}</span><button type="button" data-show="${esc(b.id)}">地図で見る</button><button type="button" data-un="${esc(b.id)}">解除</button></div>`).join('')
+    : '<p class="note">まだありません。</p>';
+}
+$('mapList').onclick = async e => {
+  const id = e.target.dataset.del; if (!id) return;
+  const ok = await ask('この地図を削除しますか？', '削除しても、その場所に行けばまた取り直せます。', { yes: '削除する' });
+  if (!ok) return;
+  try { await mapDel(id); if (meta && meta.id === id) meta.pinned = false; } catch (er) { $('searchMsg').textContent = '削除できませんでした：' + errText(er); }
+  renderLists();
+};
+$('blockList').onclick = async e => {
+  const show = e.target.dataset.show, un = e.target.dataset.un;
+  const all = (server.data.blocked || []).concat(pending);
+  if (show) { const b = all.find(x => x.id === show); if (b) { $('settings').hidden = true; map.setView([b.lat, b.lon], 18); } }
+  if (un) { const ok = await ask('「通れない」を解除しますか？', 'この道もまた案内に使うようになります。', { yes: '解除する' }); if (ok) removeBlock(un); }
+};
+
+/* ===== はじめ ===== */
+renderMode();
+(async () => {
+  const u = lsGet(LS_URL), k = lsGet(LS_KEY);
+  if (u && k) { setSave('saving', '保存先につないでいます…'); try { await connectSave(u, k); } catch (e) { setSave('bad', '保存先につながりません：' + errText(e)); } }
+})();
+startGps();
+}
+</script>
+</body>
+</html>
