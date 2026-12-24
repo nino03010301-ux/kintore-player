@@ -73,6 +73,10 @@ input[type=text],input[type=url],select{border:1px solid var(--line);background:
 .queue li{display:flex;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
 .queue li.done{opacity:.45;text-decoration:line-through}
 .queue li.current{border-color:var(--accent);background:var(--accent-weak);font-weight:700}
+.queue li.extra{border-color:var(--warn);border-left-width:5px}
+.queue li.extra .pt{color:var(--warn);font-weight:700}
+.penalty{border:2px solid var(--warn);border-radius:8px;padding:10px 14px;margin:0 0 14px;color:var(--fg)}
+.penalty b{color:var(--warn)}
 .queue .len{font-family:var(--font-num);color:var(--muted);font-variant-numeric:tabular-nums}
 .queue li{align-items:center}
 .queue .nm{flex:1;min-width:0}
@@ -127,6 +131,8 @@ input[type=text],input[type=url],select{border:1px solid var(--line);background:
 .cal .d.empty{border:0}
 .cal .d.done{background:var(--accent);border-color:var(--accent);color:#fff}
 .cal .d.done::after{content:"完了";font-family:var(--font-body);font-size:10px}
+.cal .d.missed{border:2px dashed var(--warn);color:var(--warn)}
+.cal .d.missed::after{content:"サボり";font-family:var(--font-body);font-size:10px}
 .cal .d.today{outline:2px solid var(--fg);outline-offset:-2px}
 .stats{margin-top:14px;display:flex;gap:24px;flex-wrap:wrap}
 .stats b{font-family:var(--font-num);font-size:28px;color:var(--accent)}
@@ -170,6 +176,7 @@ input[type=text],input[type=url],select{border:1px solid var(--line);background:
   <section id="tab-play" hidden>
     <div class="days" id="dayBtns"></div>
     <div id="weekInfo" class="muted" style="margin:-6px 0 14px"></div>
+    <div id="penaltyBox" class="penalty" hidden></div>
     <div class="play-grid">
       <div>
         <div class="video-box">
@@ -427,7 +434,7 @@ function pickFor(k, i, opts){
   const week = videosInDays(data.plan.picks, DAYS.map(d=>d.k), [k,i]);
   const last = opts.last || lastWeekVideos();
   let c = (opts.strict ? data.videos.filter(v=>v.part===s && usable(v)) : candidatesOf(s))
-          .filter(v=>v.id!==opts.exclude && !clashAny(v, dayOthers));
+          .filter(v=>v.id!==opts.exclude && !clashAny(v, dayOthers) && !clashAny(v, opts.avoid||[]));
   if(!c.length) return null;
   const score = v=>(clashAny(v,week)?2:0)+(clashAny(v,last)?1:0);
   const best = Math.min(...c.map(score));
@@ -627,6 +634,45 @@ window.onYouTubeIframeAPIReady = ()=>{ ytReady = true; ytWaiters.splice(0).forEa
 function whenYt(f){ ytReady ? f() : ytWaiters.push(f); }
 (function(){ const s=document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; document.head.appendChild(s); })();
 
+/* ================= サボり分の上乗せ =================
+   月・水・金のうち、その日のうちに最後までやらなかった日は「サボり」。
+   次にやる筋トレの最後に、サボった日の種目を2つ足す。続けてサボっても2つまで。1回やり切れば元に戻る。
+   すべて記録(data.done)から毎回計算するので、保存する項目は増やしていない */
+const MISS_START = '2026-12-25'; // これより前の休みは数えない
+const EXTRA_N = 2;
+function dayOf(ds){ const w=new Date(ds+'T12:00:00').getDay(); return DAYS.find(d=>d.w===w); }
+function isTrainingDate(ds){ const d=dayOf(ds); return !!d && (data.slots[d.k]||[]).length>0; }
+function isMissed(ds){ return ds>=MISS_START && ds<todayStr() && isTrainingDate(ds) && !data.done.includes(ds); }
+/* いま上乗せの元になっている日。なければ null */
+function penaltyDate(){
+  const d = new Date(); d.setHours(12,0,0,0);
+  for(let i=0;i<7;i++){
+    d.setDate(d.getDate()-1);
+    const ds = todayStr(d);
+    if(ds < MISS_START) return null;
+    if(!isTrainingDate(ds)) continue;
+    return data.done.some(x=>x>=ds) ? null : ds; // その日以降に1回でもやり切っていれば上乗せなし
+  }
+  return null;
+}
+function orderKey(str){ let h=2166136261; for(const c of str){ h^=c.codePointAt(0); h=Math.imul(h,16777619); } return h>>>0; }
+/* 足す種目を選ぶ。開き直しても変わらないよう、くじ引きはしない */
+function extraVideos(ds, today){
+  const k = dayOf(ds).k, wk = weekKey(ds+'T12:00:00');
+  const plan = [data.plan, ...(data.history||[])].find(p=>p && p.week===wk);
+  const parts = new Set(today.map(v=>v.part));
+  const picks = ((plan && plan.picks && plan.picks[k])||[]).map(vById).filter(v=>v && v.cutSet && !v.needCheck);
+  // 今日やらない部位を先に
+  const first = [...picks.filter(v=>!parts.has(v.part)), ...picks.filter(v=>parts.has(v.part))];
+  // 今日の種目と重なって足りないときは、サボった日と同じ部位の別の種目
+  const missedParts = new Set((data.slots[k]||[]).map(s=>{ if(!isFixed(s)) return s; const v=vById(s.slice(2)); return v&&v.part; }).filter(Boolean));
+  const spare = data.videos.filter(v=>usable(v) && missedParts.has(v.part)).sort((a,b)=>orderKey(ds+a.id)-orderKey(ds+b.id));
+  const out = [];
+  const add = diff=>[...first, ...spare].forEach(v=>{ if(out.length<EXTRA_N && !clashAny(v,today) && !clashAny(v,out) && !(diff && out.some(x=>x.part===v.part))) out.push(v); });
+  add(true); add(false); // なるべく2つの部位を分ける。無理なら同じ部位でもよい
+  return out;
+}
+
 /* ================= トレーニング再生 ================= */
 let curDay = null, queue = [], qi = 0, playing = false, finished = false, tick = null;
 
@@ -644,11 +690,19 @@ function renderDays(){
     + `<span class="muted" style="margin-left:8px">${data.done.includes(todayStr())?'今日は記録済みです ✓':''}</span>`;
   $('dayBtns').querySelectorAll('button').forEach(b=>b.onclick=()=>selectDay(b.dataset.day));
 }
-let qSlot = [];   // queue[i] が曜日メニューの何番目の枠か
+let qSlot = [];   // queue[i] が曜日メニューの何番目の枠か(サボり分の上乗せは -1)
+let penalty = null, shownDate = null, startedDate = null;
 function buildQueue(k){
   const picks = (data.plan && data.plan.picks[k]) || [];
   queue = []; qSlot = [];
   picks.forEach((id,i)=>{ const v=vById(id); if(v){ queue.push(v); qSlot.push(i); } });
+  penalty = null;
+  const ds = queue.length ? penaltyDate() : null;
+  if(ds){ const ex = extraVideos(ds, queue); if(ex.length){ penalty = {date:ds, n:ex.length}; ex.forEach(v=>{ queue.push(v); qSlot.push(-1); }); } }
+}
+function renderPenalty(){
+  const b = $('penaltyBox'); b.hidden = !penalty;
+  if(penalty) b.innerHTML = `<b>${fmtMD(penalty.date)}（${dayOf(penalty.date).l.slice(0,1)}）をサボった分、＋${penalty.n}種目</b><br>最後までやり切れば、次からは元のメニューに戻ります。`;
 }
 function renderWeekInfo(){
   const wk = data.plan ? data.plan.week : weekKey();
@@ -661,14 +715,14 @@ function renderWeekInfo(){
 }
 function selectDay(k){
   curDay = k; ensureWeekPlan(); renderDays(); renderWeekInfo();
-  buildQueue(k);
+  buildQueue(k); renderPenalty(); shownDate = todayStr(); startedDate = null;
   qi = 0; finished = false; playing = false; clearInterval(tick);
   if(player && player.stopVideo) try{player.stopVideo();}catch(e){}
   $('ovError').hidden = true; $('ovDone').hidden = true; $('ovStart').hidden = false;
   const dl = DAYS.find(d=>d.k===k).l;
   $('ovStartTitle').textContent = dl+'のメニュー';
   const total = queue.reduce((a,v)=>a+(clipLen(v)||0),0);
-  $('ovStartSub').textContent = queue.length ? `${queue.length}種目・約${fmt(total)}` : 'まだ種目がありません。「曜日メニュー」で追加してください。';
+  $('ovStartSub').textContent = queue.length ? `${queue.length}種目${penalty?`（サボった分の＋${penalty.n}を含む）`:''}・約${fmt(total)}` : 'まだ種目がありません。「曜日メニュー」で追加してください。';
   $('startBtn').disabled = !queue.length;
   renderQueue(); renderNow();
 }
@@ -676,8 +730,9 @@ function renderQueue(){
   const before = !$('ovStart').hidden; // スタート前だけ「引き直す」を出す
   $('queue').innerHTML = queue.map((v,i)=>{
     const s = (data.slots[curDay]||[])[qSlot[i]];
-    const rr = before && !isFixed(s) ? `<button class="rr" data-rr="${i}" title="同じ部位の別の種目にする">引き直す</button>` : '';
-    return `<li class="${finished||i<qi?'done':''} ${!finished&&i===qi&&(playing||$('ovStart').hidden)?'current':''}"><span class="nm"><span class="pt">${esc(slotLabel(s))}</span>${i+1}. ${esc(v.name)}</span><span class="len">${fmt(clipLen(v))}</span>${rr}</li>`;
+    const ex = qSlot[i]<0;
+    const rr = before && !ex && !isFixed(s) ? `<button class="rr" data-rr="${i}" title="同じ部位の別の種目にする">引き直す</button>` : '';
+    return `<li class="${finished||i<qi?'done':''} ${!finished&&i===qi&&(playing||$('ovStart').hidden)?'current':''} ${ex?'extra':''}"><span class="nm"><span class="pt">${ex?'サボり分・'+esc(partLabel(v.part)):esc(slotLabel(s))}</span>${i+1}. ${esc(v.name)}</span><span class="len">${fmt(clipLen(v))}</span>${rr}</li>`;
   }).join('') || '<li class="muted">種目がありません</li>';
   $('queue').querySelectorAll('[data-rr]').forEach(b=>b.onclick=()=>{
     const i=+b.dataset.rr; if(rerollSlot(curDay, qSlot[i])) selectDay(curDay);
@@ -756,17 +811,25 @@ function finishAll(auto){
   finished = true; playing = false; clearInterval(tick);
   try{ player.stopVideo(); }catch(e){}
   $('ovDone').hidden = false;
-  const t = todayStr();
-  if(!data.done.includes(t)){ data.done.push(t); data.done.sort(); markDirty(); $('doneMsg').textContent='今日の記録をつけました。プロテインを忘れずに。'; }
+  const t = startedDate || todayStr(); // 夜12時をまたいでも、始めた日の記録にする
+  if(!data.done.includes(t)){ data.done.push(t); data.done.sort(); markDirty(); $('doneMsg').textContent=(penalty?'サボった分もやり切りました！次からは元のメニューに戻ります。':'')+'今日の記録をつけました。プロテインを忘れずに。'; }
   else $('doneMsg').textContent='今日はもう記録済みです。プロテインを忘れずに。';
+  $('penaltyBox').hidden = true;
   renderNow(); renderQueue(); renderDays();
 }
 /* 再生できない動画に当たったら、同じ部位の別の種目に自動で差し替える */
 function trySubstitute(){
   const v = queue[qi], si = qSlot[qi], s = (data.slots[curDay]||[])[si];
+  if(v && si<0){ // サボり分の種目：同じ部位の、今日まだ出ていない種目に差し替える
+    if(!v.needCheck){ v.needCheck = true; markDirty(); }
+    const n = shuffle(data.videos.filter(x=>x.part===v.part && usable(x) && !clashAny(x, queue)))[0];
+    if(!n) return false;
+    queue[qi] = n; toast(`「${v.name}」が再生できなかったので「${n.name}」に差し替えました`);
+    renderWeekInfo(); loadCurrent(); return true;
+  }
   if(!v || isFixed(s) || !s) return false;
   if(!v.needCheck){ v.needCheck = true; markDirty(); }
-  const pick = pickFor(curDay, si, {strict:true, exclude:v.id});
+  const pick = pickFor(curDay, si, {strict:true, exclude:v.id, avoid:queue.filter((x,i)=>qSlot[i]<0)});
   if(!pick) return false;
   data.plan.picks[curDay][si] = pick.id; queue[qi] = pick; markDirty();
   toast(`「${v.name}」が再生できなかったので「${pick.name}」に差し替えました`);
@@ -785,7 +848,14 @@ function showPlayError(){
   renderNow();
 }
 function pausePlay(){ try{ player.pauseVideo(); }catch(e){} playing=false; renderNow(); }
-$('startBtn').onclick = ()=>{ $('ovStart').hidden = true; ensurePlayer(()=>{ qi=0; loadCurrent(); }); };
+/* 画面を開いたまま日付が変わったら、今日のメニューに作り直す(始める前だけ) */
+function refreshIfNewDay(){
+  if(!data || !curDay || shownDate===todayStr() || ($('ovStart').hidden && !finished)) return false;
+  selectDay(defaultDay()); renderCal(); return true;
+}
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) refreshIfNewDay(); });
+window.addEventListener('focus', refreshIfNewDay);
+$('startBtn').onclick = ()=>{ if(refreshIfNewDay()){ toast('日付が変わったので、今日のメニューにしました'); return; } startedDate = todayStr(); $('ovStart').hidden = true; ensurePlayer(()=>{ qi=0; loadCurrent(); }); };
 $('pauseBtn').onclick = ()=>{
   if(!player || $('ovStart').hidden===false) return;
   if(playing) pausePlay(); else { try{ player.playVideo(); }catch(e){} playing=true; renderNow(); }
@@ -997,7 +1067,7 @@ function renderCal(){
   const t = todayStr(); let cnt=0;
   for(let d=1; d<=days; d++){
     const s = todayStr(new Date(calY, calM, d)); const done = data.done.includes(s); if(done) cnt++;
-    html += `<div class="d ${done?'done':''} ${s===t?'today':''}">${d}</div>`;
+    html += `<div class="d ${done?'done':isMissed(s)?'missed':''} ${s===t?'today':''}">${d}</div>`;
   }
   $('cal').innerHTML = html;
   $('statMonth').textContent = cnt;
